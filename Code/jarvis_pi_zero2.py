@@ -1,16 +1,5 @@
 #!/usr/bin/env python3
-"""Lightweight Jarvis companion for Raspberry Pi Zero 2 W.
 
-Uses a remote OpenAI-compatible chat-completions endpoint for general requests.
-Local SQLite reminders and basic commands continue to work without Wi-Fi.
-
-Configure the cloud endpoint with environment variables:
-    JARVIS_CLOUD_URL       Base URL, for example http://192.168.1.20:20128/v1
-    JARVIS_CLOUD_API_KEY   Optional bearer token
-
-The model is locked to the free OmniRoute route. The Pi does not download or run
-an LLM locally. Optional speech output uses the system's espeak-ng/espeak binary.
-"""
 from __future__ import annotations
 
 import argparse
@@ -21,7 +10,6 @@ import re
 import shutil
 import sqlite3
 import subprocess
-import sys
 import threading
 import time
 import urllib.error
@@ -48,7 +36,7 @@ def data_directory() -> Path:
 
 
 def parse_reminder_request(text: str, now: Optional[datetime] = None) -> Optional[tuple[datetime, str]]:
-    """Recognize common reminder phrases without needing the cloud."""
+    """Turn a simple reminder request into a due time and message."""
     now = now or datetime.now().astimezone()
     relative = re.search(
         r"\bremind\s+me\s+in\s+(\d+)\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?|days?)\s+(?:to\s+)?(.+)$",
@@ -70,7 +58,11 @@ def parse_reminder_request(text: str, now: Optional[datetime] = None) -> Optiona
             delta = timedelta(days=amount)
         return now + delta, relative.group(3).strip()
 
-    at_time = re.search(r"\bremind\s+me\s+at\s+(\d{1,2}):(\d{2})\s+(?:to\s+)?(.+)$", text.strip(), re.IGNORECASE)
+    at_time = re.search(
+        r"\bremind\s+me\s+at\s+(\d{1,2}):(\d{2})\s+(?:to\s+)?(.+)$",
+        text.strip(),
+        re.IGNORECASE,
+    )
     if at_time:
         hour, minute = int(at_time.group(1)), int(at_time.group(2))
         if hour > 23 or minute > 59:
@@ -195,7 +187,12 @@ class CloudClient:
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
-        request = urllib.request.Request(self._endpoint(), data=payload, headers=headers, method="POST")
+        request = urllib.request.Request(
+            self._endpoint(),
+            data=payload,
+            headers=headers,
+            method="POST",
+        )
         with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
             data = json.loads(response.read().decode("utf-8"))
         choices = data.get("choices", [])
@@ -214,7 +211,12 @@ class CloudClient:
 
 
 class JarvisPi:
-    def __init__(self, cloud: Optional[CloudClient] = None, reminders: Optional[ReminderStore] = None, speech: Optional[SpeechOutput] = None):
+    def __init__(
+        self,
+        cloud: Optional[CloudClient] = None,
+        reminders: Optional[ReminderStore] = None,
+        speech: Optional[SpeechOutput] = None,
+    ):
         self.cloud = cloud or CloudClient()
         self.reminders = reminders or ReminderStore()
         self.speech = speech or SpeechOutput()
@@ -224,7 +226,7 @@ class JarvisPi:
         if normalized in {"help", "/help"}:
             return "I can still manage local reminders offline. Try: remind me in 10 minutes to check the oven, list reminders, or dismiss reminder 2."
         if normalized in {"status", "/status"}:
-            cloud_status = "connected" if self.cloud.enabled else "not configured"
+            cloud_status = "configured" if self.cloud.enabled else "not configured"
             return f"Cloud assistant is {cloud_status}. Local reminders are available on this Pi."
         if normalized in {"list reminders", "/reminders", "show reminders"}:
             pending = self.reminders.list_pending()
@@ -256,13 +258,23 @@ class JarvisPi:
                 return "What should I remind you about?"
             reminder_id = self.reminders.add(due, reminder_text)
             return f"Reminder {reminder_id} set for {due.astimezone().strftime('%A at %I:%M %p')}: {reminder_text}."
-        if text.strip().lower() in {"help", "/help", "status", "/status", "list reminders", "/reminders", "show reminders"} or re.fullmatch(r"(?:dismiss|cancel|done)\s+(?:reminder\s+)?\d+", text.strip(), re.IGNORECASE):
+        command = text.strip().lower()
+        is_basic_command = command in {
+            "help", "/help", "status", "/status",
+            "list reminders", "/reminders", "show reminders",
+        }
+        is_dismiss_command = re.fullmatch(
+            r"(?:dismiss|cancel|done)\s+(?:reminder\s+)?\d+",
+            command,
+        )
+
+        if is_basic_command or is_dismiss_command:
             return self.offline_reply(text)
         if self.cloud.enabled:
             try:
                 return self.cloud.reply(text)
             except (OSError, urllib.error.URLError, TimeoutError, ValueError, RuntimeError) as error:
-                print(f"Cloud request unavailable: {type(error).__name__}")
+                print(f"Couldn't reach the cloud assistant ({type(error).__name__}).")
         return self.offline_reply(text)
 
 
@@ -277,7 +289,9 @@ def reminder_watcher(reminders: ReminderStore, speech: SpeechOutput, stop_event:
 
 
 def main(argv: Optional[list[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="Cloud-first Jarvis companion for Raspberry Pi Zero 2 W")
+    parser = argparse.ArgumentParser(
+        description="Jarvis assistant for the Raspberry Pi Zero 2 W"
+    )
     parser.add_argument("--db", type=Path, default=None, help="Override local reminder database location")
     args = parser.parse_args(argv)
 
@@ -285,9 +299,12 @@ def main(argv: Optional[list[str]] = None) -> int:
     stop_event = threading.Event()
     watcher = threading.Thread(target=reminder_watcher, args=(assistant.reminders, assistant.speech, stop_event), daemon=True)
     watcher.start()
-    print("Jarvis Pi ready. Cloud-first chat; local reminders remain available offline. Type help or quit.")
+    print("Jarvis is ready. Type 'help' for commands or 'quit' to exit.")
     if not assistant.cloud.enabled:
-        print("Cloud is not configured. Set JARVIS_CLOUD_URL to a reachable OpenAI-compatible endpoint.")
+        print(
+            "Cloud access isn't set up yet. Set JARVIS_CLOUD_URL to an "
+            "OpenAI-compatible endpoint."
+        )
     if not assistant.speech.executable:
         print("Speech output unavailable: install espeak-ng or espeak for spoken replies.")
 
