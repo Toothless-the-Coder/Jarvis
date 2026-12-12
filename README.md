@@ -94,11 +94,6 @@ I'm also working on balancing cloud computing with local processing so that Jarv
 
 ### Additional Development Screenshots
 
-<img width="558" height="445" alt="Jarvis development screenshot" src="https://github.com/user-attachments/assets/bcaab10f-f3e7-45bf-bffc-991827042170" />
-
-<img width="512" height="371" alt="Jarvis development screenshot" src="https://github.com/user-attachments/assets/09cdc991-dc38-4994-9fba-8a7b56a3628c" />
-
-<img width="652" height="361" alt="Jarvis development screenshot" src="https://github.com/user-attachments/assets/129dffb5-ee41-4cd6-aa79-be860fd86142" />
 
 <img width="1032" height="776" alt="Jarvis development screenshot" src="https://github.com/user-attachments/assets/db32b5a0-976d-49c9-a5b5-a695b3a642f8" />
 
